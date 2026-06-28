@@ -1,190 +1,279 @@
-class BoundingBox {
-  final double x;
-  final double y;
-  final double width;
-  final double height;
+import 'dart:io';
 
-  BoundingBox({
-    required this.x,
-    required this.y,
-    required this.width,
-    required this.height,
+import 'package:flutter/material.dart';
+
+import '../models/hazard_detection_result.dart';
+import '../services/hazard_api_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/hazard_image_with_box.dart';
+import '../widgets/severity_badge.dart';
+
+class ResultScreen extends StatefulWidget {
+  final File imageFile;
+
+  const ResultScreen({
+    super.key,
+    required this.imageFile,
   });
 
-  factory BoundingBox.fromJson(Map<String, dynamic> json) {
-    return BoundingBox(
-      x: _toDouble(json['x']),
-      y: _toDouble(json['y']),
-      width: _toDouble(json['width']),
-      height: _toDouble(json['height']),
-    );
-  }
+  @override
+  State<ResultScreen> createState() => _ResultScreenState();
 }
 
-enum HazardSeverity {
-  low,
-  medium,
-  high,
-  unknown,
-}
+class _ResultScreenState extends State<ResultScreen> {
+  final HazardApiService _apiService = HazardApiService();
 
-HazardSeverity severityFromString(String? value) {
-  switch (value?.trim().toLowerCase()) {
-    case 'low':
-    case 'safe':
-    case 'green':
-      return HazardSeverity.low;
+  bool _isLoading = true;
+  String? _errorMessage;
+  HazardPrediction? _prediction;
 
-    case 'medium':
-    case 'moderate':
-    case 'yellow':
-      return HazardSeverity.medium;
-
-    case 'high':
-    case 'critical':
-    case 'red':
-      return HazardSeverity.high;
-
-    default:
-      return HazardSeverity.unknown;
-  }
-}
-
-class ModelDetection {
-  final String model;
-  final String label;
-  final double confidence;
-
-  ModelDetection({
-    required this.model,
-    required this.label,
-    required this.confidence,
-  });
-
-  factory ModelDetection.fromJson(Map<String, dynamic> json) {
-    return ModelDetection(
-      model: json['model']?.toString() ??
-          json['model_name']?.toString() ??
-          'Unknown model',
-      label: json['label']?.toString() ??
-          json['final_label']?.toString() ??
-          'Unknown hazard',
-      confidence: _toDouble(json['confidence']),
-    );
+  @override
+  void initState() {
+    super.initState();
+    _runPrediction();
   }
 
-  String get displayLabel => formatHazardLabel(label);
-}
+  Future<void> _runPrediction() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
 
-class HazardPrediction {
-  final String status;
-  final String label;
-  final double confidence;
-  final HazardSeverity severity;
-  final String action;
-  final int modelsUsed;
-  final List<ModelDetection> detections;
-  final BoundingBox? boundingBox;
-  final String imagePath;
+    try {
+      final result = await _apiService.predict(widget.imageFile);
 
-  HazardPrediction({
-    required this.status,
-    required this.label,
-    required this.confidence,
-    required this.severity,
-    required this.action,
-    required this.modelsUsed,
-    required this.detections,
-    required this.imagePath,
-    this.boundingBox,
-  });
+      if (!mounted) return;
 
-  factory HazardPrediction.fromJson(
-    Map<String, dynamic> json, {
-    required String imagePath,
-  }) {
-    final List<ModelDetection> parsedDetections = [];
+      setState(() {
+        _prediction = result;
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
 
-    final rawDetections = json['detections'];
-
-    if (rawDetections is List) {
-      for (final item in rawDetections) {
-        if (item is Map) {
-          parsedDetections.add(
-            ModelDetection.fromJson(
-              Map<String, dynamic>.from(item),
-            ),
-          );
-        }
-      }
+      setState(() {
+        _errorMessage = error.toString().replaceFirst('Exception: ', '');
+        _isLoading = false;
+      });
     }
+  }
 
-    final dynamic bboxJson = json['bounding_box'] ?? json['bbox'];
-
-    return HazardPrediction(
-      status: json['status']?.toString() ?? 'unknown',
-
-      // FastAPI backend uses final_label.
-      label: json['final_label']?.toString() ??
-          json['label']?.toString() ??
-          'Unknown hazard',
-
-      confidence: _toDouble(json['confidence']),
-
-      severity: severityFromString(
-        json['severity']?.toString(),
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        title: const Text('Detection Result'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Retry analysis',
+            onPressed: _isLoading ? null : _runPrediction,
+          ),
+        ],
       ),
-
-      action: json['action']?.toString() ??
-          json['recommendation']?.toString() ??
-          'No recommended action provided.',
-
-      modelsUsed: _toInt(json['models_used']),
-
-      detections: parsedDetections,
-
-      boundingBox: bboxJson is Map
-          ? BoundingBox.fromJson(
-              Map<String, dynamic>.from(bboxJson),
-            )
-          : null,
-
-      imagePath: imagePath,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_isLoading) _buildLoadingImage(),
+              if (!_isLoading) _buildImageWithBox(),
+              const SizedBox(height: 24),
+              if (_isLoading) _buildLoading(),
+              if (!_isLoading && _errorMessage != null) _buildError(),
+              if (!_isLoading && _errorMessage == null && _prediction != null)
+                _buildResultCard(_prediction!),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
-  String get displayLabel => formatHazardLabel(label);
-
-  String get displayStatus {
-    if (status.trim().toLowerCase() == 'success') {
-      return 'Analysis Complete';
-    }
-
-    return formatHazardLabel(status);
-  }
-}
-
-double _toDouble(dynamic value) {
-  if (value is num) return value.toDouble();
-  return double.tryParse(value?.toString() ?? '') ?? 0.0;
-}
-
-int _toInt(dynamic value) {
-  if (value is num) return value.toInt();
-  return int.tryParse(value?.toString() ?? '') ?? 0;
-}
-
-String formatHazardLabel(String value) {
-  if (value.trim().isEmpty) {
-    return 'Unknown Hazard';
+  Widget _buildLoadingImage() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        height: 280,
+        color: AppColors.surface,
+        child: Image.file(
+          widget.imageFile,
+          fit: BoxFit.contain,
+        ),
+      ),
+    );
   }
 
-  return value
-      .replaceAll('_', ' ')
-      .split(' ')
-      .where((word) => word.isNotEmpty)
-      .map(
-        (word) => '${word[0].toUpperCase()}${word.substring(1).toLowerCase()}',
-      )
-      .join(' ');
+  Widget _buildImageWithBox() {
+    return HazardImageWithBoundingBox(
+      imageFile: widget.imageFile,
+      severity: _prediction?.severity ?? HazardSeverity.unknown,
+      boundingBox: _prediction?.boundingBox,
+    );
+  }
+
+  Widget _buildLoading() {
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 32),
+      child: Column(
+        children: [
+          CircularProgressIndicator(
+            color: AppColors.primaryGreen,
+          ),
+          SizedBox(height: 16),
+          Text(
+            'Analyzing image for hazards...',
+            style: TextStyle(
+              color: AppColors.textMuted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildError() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          children: [
+            const Icon(
+              Icons.error_outline,
+              color: AppColors.severityHigh,
+              size: 44,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _errorMessage ?? 'An unknown error occurred.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.severityHigh,
+              ),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: _runPrediction,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Try Again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildResultCard(HazardPrediction prediction) {
+    final confidence = prediction.confidence.clamp(0.0, 1.0).toDouble();
+    final severityStyle = styleForSeverity(prediction.severity);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    prediction.displayLabel,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textDark,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                SeverityBadge(severity: prediction.severity),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const Icon(
+                  Icons.insights,
+                  size: 18,
+                  color: AppColors.textMuted,
+                ),
+                const SizedBox(width: 6),
+                const Text(
+                  'Confidence',
+                  style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 14,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${(confidence * 100).toStringAsFixed(1)}%',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: AppColors.textDark,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(
+                value: confidence,
+                minHeight: 8,
+                backgroundColor: AppColors.surface,
+                color: severityStyle.color,
+              ),
+            ),
+            const SizedBox(height: 24),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.primaryGreenLight,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.task_alt,
+                        size: 18,
+                        color: AppColors.primaryGreen,
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'Recommended Action',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primaryGreen,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    prediction.action,
+                    style: const TextStyle(
+                      color: AppColors.textDark,
+                      fontSize: 14,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

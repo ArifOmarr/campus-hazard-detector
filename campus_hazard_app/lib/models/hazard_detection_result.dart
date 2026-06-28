@@ -101,6 +101,22 @@ class HazardPrediction {
       imagePath: imagePath,
     );
   }
+
+  String get displayLabel {
+    if (label.trim().isEmpty) {
+      return 'Unknown Hazard';
+    }
+
+    return label
+        .replaceAll('_', ' ')
+        .split(' ')
+        .where((word) => word.isNotEmpty)
+        .map(
+          (word) =>
+              '${word[0].toUpperCase()}${word.substring(1).toLowerCase()}',
+        )
+        .join(' ');
+  }
 }
 
 double _toDouble(dynamic value) {
