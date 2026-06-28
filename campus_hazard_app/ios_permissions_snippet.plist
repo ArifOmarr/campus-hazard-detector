@@ -1,0 +1,8 @@
+<!--
+  Add these keys inside the <dict> tag of your generated
+  ios/Runner/Info.plist file (after running `flutter create .`).
+-->
+<key>NSCameraUsageDescription</key>
+<string>This app needs camera access to capture photos of potential campus hazards.</string>
+<key>NSPhotoLibraryUsageDescription</key>
+<string>This app needs photo library access so you can upload images of campus hazards.</string>
